@@ -34,7 +34,9 @@ export interface StreamDiagnosis {
  * 403, and the token is the more useful diagnosis.
  */
 const PATTERNS: { kind: StreamFailureKind; pattern: RegExp }[] = [
-    { kind: 'po-token', pattern: /po\s*token|potoken|botguard|bgutils/i },
+    // googlevideo 5 reports a refused PO token as "Stream protection attestation
+    // rejected after N attempts", without ever saying "token".
+    { kind: 'po-token', pattern: /po\s*token|potoken|botguard|bgutils|attestation/i },
     { kind: 'no-ustreamer-config', pattern: /streaming configuration not available|ustreamer/i },
     { kind: 'no-stream-url', pattern: /streaming url not available|no (playable )?format|server_abr_streaming_url/i },
     { kind: 'forbidden', pattern: /\b403\b|forbidden/i },
@@ -46,7 +48,11 @@ const USER_MESSAGES: Record<StreamFailureKind, string> = {
     'po-token': 'YouTube si vyžádal ověřovací token, který se nepodařilo získat.',
     'no-ustreamer-config': 'YouTube nevrátil použitelnou konfiguraci streamu.',
     'no-stream-url': 'YouTube nevrátil žádnou přehratelnou adresu zvuku.',
-    forbidden: 'YouTube odmítl zvukové segmenty (403). Zkuste jiný zdroj, například `/play source:soundcloud`.',
+    // A refusal renews the YouTube session (sessionRenewal.ts), so a retry is
+    // now a real fix rather than a superstition - say so before the workaround.
+    forbidden:
+        'YouTube odmítl zvukové segmenty (403). Spojení s YouTube jsem obnovil – zkus to znovu, ' +
+        'a když ani to nepomůže, `/play source:soundcloud`.',
     'not-found': 'Zdroj tuto skladbu nezpřístupnil – může být smazaná, soukromá nebo blokovaná.',
     network: 'Spojení se zdrojem se přerušilo.',
     unknown: 'Zdroj nevrátil žádný zvuk.',

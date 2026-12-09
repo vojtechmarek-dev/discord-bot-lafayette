@@ -1,12 +1,14 @@
 # Lafayette - Discord Bot
 
-> ⚠️ **Disclaimer:** Some bot responses and messages are currently in Czech and some are in English. Internationalization (i18n) and localization support are planned for a future release.
+> **Language:** Everything a player sees is Czech; logs and operator-facing output are English.
+> See [docs/VOICE.md](docs/VOICE.md) for how Lafayette speaks and why.
 
 
 **TODO**
-- [] Internationalization (i18n) and localization
-- [] configurable deck cleanup interval
-- [] bot settings from fs json to redis cache
+- [ ] Configurable deck cleanup interval
+- [ ] Character sheets and an encounter tracker
+- [x] ~~Bot settings from fs json to a real store~~ — now SQLite via `node:sqlite`
+- [x] ~~Consistent Czech player-facing copy~~ — see [docs/VOICE.md](docs/VOICE.md)
 
 Lafayette is a multi-functional Discord bot built with Node.js, TypeScript, and leveraging powerful libraries like `discord.js`,`discord-player` and `rpg-dice-roller`. It features slash commands for various utilities, including dice rolling and music playback.
 
@@ -19,7 +21,8 @@ Lafayette is a multi-functional Discord bot built with Node.js, TypeScript, and 
     *   Commands: `/play`, `/skip`, `/stop`, `/queue`, `/resume`, `/pause`.
 *   **Dice Rolling:**
     *   Supports standard RPG dice notation (e.g., `2d6+5`, `1d20-2`, `4dF`).
-    *   Highlights critical successes (max roll) and critical failures (min roll) on dice.
+    *   Marks critical successes (max roll) on dice. Critical-failure detection exists but renders
+        nothing by default - see `CRIT_FAILURE_MARKER` in `src/commands/fun/roll.ts` to enable it.
     *   Handles multiple rolls in a single command, separated by `;` or `,`.
     *   Examples: `/roll dice:2d6`, `/roll dice:1d20+5, 4dF`.
 *   **Utility Commands:**
@@ -45,6 +48,10 @@ Lafayette is a multi-functional Discord bot built with Node.js, TypeScript, and 
    Shuffle a new poker deck for the server. `jokers` defaults to true.
  - `/draw [count]`  
    Draw 1–52 cards from the current server deck, tracking remaining/drawn cards.
+- `/adv [bonus]`  
+  Roll 1d20 with advantage (`2d20kh1`). Accepts a bonus such as `+5` or `+1d4`.
+- `/dis [bonus]`  
+  Roll 1d20 with disadvantage (`2d20kl1`).
 
 ### 🎵 Music
 - `/play [query]`  
@@ -82,14 +89,13 @@ Lafayette is a multi-functional Discord bot built with Node.js, TypeScript, and 
 
 ## Prerequisites
 
-*   Node.js (v20.x or later recommended, check `package.json` engines)
+*   Node.js 24 or newer. Required, not advisory: persistence uses the built-in `node:sqlite`.
 *   npm or yarn
 *   (optional) Docker - for building and running, or for deployment target
 *   A Discord Bot Application:
     *   Create one on the [Discord Developer Portal](https://discord.com/developers/applications).
     *   Enable **Privileged Gateway Intents**:
         *   `Server Members Intent` (if needed for member-specific features)
-        *   `Message Content Intent` (if you plan to add prefix commands or read message content for other reasons)
         *   Presence Intent (if needed)
     *   Note your Bot Token, Client ID.
 
@@ -117,11 +123,15 @@ Lafayette is a multi-functional Discord bot built with Node.js, TypeScript, and 
     GUILD_ID=YOUR_DEVELOPMENT_SERVER_ID # For instant slash command updates during dev
     BOT_OWNER_ID # for /echo command to work properly
 
-    # Optional: Path to FFmpeg if not in system PATH and needed by discord-player
-    # FFMPEG_PATH=/usr/bin/ffmpeg
+    # Optional: path to an ffmpeg binary. Without it the resolver falls back to
+    # `ffmpeg` on PATH, then to the ffmpeg-static dev dependency.
+    # DP_FFMPEG_PATH=/usr/bin/ffmpeg
 
-    # TODO: Make deck cleanup interval configurable
-    # DECK_CLEANUP_INTERVAL_MS=21600000 # 6 hours (not implemented yet)
+    # Optional: where lafayette.db and the ambience folder live. Defaults to <cwd>/data.
+    # LAFAYETTE_DATA_DIR=
+
+    # Optional: set to 1 to log which extractor served each query.
+    # LAFAYETTE_PLAYER_DEBUG=0
     ```
     *   `GUILD_ID` is your personal Discord server ID used for rapid testing of slash commands. Get it by enabling Developer Mode in Discord, right-clicking your server icon, and "Copy ID".
 
@@ -196,23 +206,61 @@ docker compose up -d
 data volume rather than baked into the image, so you can add your own without a rebuild -
 the bot rescans the directory on every command, so no restart is needed either.
 
-- Supported: `.opus`, `.ogg`, `.mp3`, `.wav`, `.flac`, `.m4a`, `.webm`. `.opus` is the
-  cheapest for Discord, since it needs no transcoding.
+- Supported: `.opus`, `.ogg`, `.mp3`, `.wav`, `.flac`, `.m4a`, `.webm`. All of them are
+  transcoded through ffmpeg on the way out, so pick on file size rather than CPU.
 - The file name becomes the preset: `tavern-night.opus` is selectable as `tavern-night`
   and displayed as "Tavern Night".
 - Ambience plays on the same voice connection as music, so it cannot layer underneath a
   song. Starting it while music plays is refused rather than silently stopping the music.
 - This path touches no extractor, so it keeps working during a YouTube outage.
 
+## Source Health
+
+YouTube extraction cannot be meaningfully tested from CI: GitHub-hosted runners
+are datacenter IPs and YouTube rates them harshly, so the canary only ever
+verifies our wiring. The bot's own host has the residential IP that matters, so
+the end-to-end check lives here instead.
+
+Two parts:
+
+1. **Periodic probe.** Every `LAFAYETTE_PROBE_INTERVAL_MS` (6h by default) the
+   bot resolves a known track per source and pulls 64 KiB straight off the
+   extractor. No voice connection is involved and nothing is played, so it makes
+   no noise. This reproduces the real failure mode: the SABR extractor returns a
+   stream before fetching any segment, so a 403 or a refused PO token shows up
+   as a stream that ends with zero bytes.
+2. **Real playback outcomes.** Every confirmed, stalled or refused track updates
+   the same state, so a user hitting a broken source is itself a signal between
+   probes.
+
+A source is marked degraded after three consecutive failures - one dead video or
+a typo is not an outage - and only **state changes** are reported, never
+individual failures. Set `LAFAYETTE_HEALTH_CHANNEL_ID` to get those as Discord
+messages; without it they are logged only.
+
+Livestreams are skipped when probing: they have no finite body to sample, so
+SabrStream stalls and aborts, which would look like a permanent outage.
+
+### YouTube session renewal
+
+The YouTube extractor renews its Innertube session when the session is an hour
+old, and straight after YouTube refuses a stream. It used to build one session
+per process and keep it, together with the YouTube player script that every
+streaming URL is deciphered with. Once YouTube retired that player, every stream
+failed with a segment `403` after about a minute of retries, until the bot was
+restarted. A restart always "fixed" it, so the outage kept coming back. See
+`src/utils/helpers/extractors/sessionRenewal.ts`.
+
+Renewals are logged as `[YouTube] Session renewed ...`.
 ## Background Jobs
 
 - Card deck cleanup runs on bot ready and then every 6 hours by default.
 - Decks with no activity for 7 days are removed from state.
-- TODO: Make the cleanup interval configurable via env (`DECK_CLEANUP_INTERVAL_MS`).
+- The 7-day expiry and 6-hour sweep interval are currently constants in the source.
 
 ## GitHub Actions CI/CD
 
-The workflow in .github/workflows/docker-publish-and-deploy-commands.yml handles:
+The workflow in `.github/workflows/build-and-publish.yml` handles:
 
 1. Building and Pushing Docker Image:
 * On pushes to main and release branches.
@@ -224,7 +272,7 @@ The workflow in .github/workflows/docker-publish-and-deploy-commands.yml handles
 * On pushes to the release branch only.
 * Installs Node.js dependencies.
 * Runs the npm run deploy:commands script.
-* Uses GitHub Secrets (DISCORD_BOT_TOKEN, DISCORD_CLIENT_ID) for authentication.
+* Uses GitHub Secrets (`DISCORD_TOKEN`, `CLIENT_ID`) for authentication.
 
 ### Required GitHub Secrets for Actions
 

@@ -3,6 +3,8 @@ import { confirmPlayback } from '../../utils/helpers/playbackWatchdog';
 import { CONFIRM_TIMEOUT_MS, MIN_REAL_AUDIO_MS } from '../../utils/helpers/playbackThresholds';
 import { defaultStreamFailureMessage, diagnoseStreamFailure } from '../../utils/helpers/streamDiagnostics';
 import { getAmbienceState } from '../../utils/helpers/queueFactory';
+import { sourceFromExtractorId } from '../../utils/helpers/extractors';
+import { recordPlaybackOutcome } from '../../utils/helpers/sourceMonitor';
 import { announce } from './announce';
 
 /**
@@ -32,7 +34,16 @@ export async function handlePlayerStart(queue: GuildQueue, track: Track): Promis
 
     const result = await confirmPlayback(queue, track);
 
+    // Credit the extractor that actually supplied the audio: for a bridged
+    // Spotify track that is YouTube, not Spotify.
+    const source = sourceFromExtractorId(
+        track.bridgedExtractor?.identifier ?? track.extractor?.identifier,
+    );
+
     if (result.confirmed) {
+        if (source) {
+            recordPlaybackOutcome(queue.player.client, source, true);
+        }
         await announce(queue, `▶️ Zvuková sekvence inicializována: **${track.title}** od ${track.author}!`);
         return;
     }
@@ -43,20 +54,44 @@ export async function handlePlayerStart(queue: GuildQueue, track: Track): Promis
         return;
     }
 
-    // 'ended' means the queue moved on by itself - nothing left to report or skip.
-    if (result.reason === 'ended') {
-        console.warn(`[Player] Track ended before producing audio: ${track.title} (${track.url})`);
-        return;
-    }
-
     if (result.reason === 'aborted') {
         return;
     }
 
-    // Stalled. The extractor stashes the real cause on the track metadata, which
-    // nothing used to read - so this log said "source likely rejected the stream"
-    // while the actual reason sat one property away.
-    const diagnosis = diagnoseStreamFailure(track.metadata);
+    // The extractor stashes the real cause on the track metadata, which nothing
+    // used to read - so the log said "source likely rejected the stream" while
+    // the actual reason sat one property away. For a bridged Spotify track it
+    // sits on the YouTube candidate that did the streaming.
+    const diagnosis =
+        diagnoseStreamFailure(track.metadata) ?? diagnoseStreamFailure(track.bridgedTrack?.metadata);
+
+    // 'ended' means the queue moved on by itself, so there is nothing to skip.
+    // Usually that is a stop with nothing to report either - but it is also
+    // exactly how a refused YouTube stream looks: playerStart does not fire
+    // while the stream is still buffering, so the watchdog starts only when the
+    // zero-byte stream hits EOF once the extractor's retries run out - a minute
+    // or more - and finds the track already gone. The 2026-12-08 outage took this branch and was logged as a
+    // warning, nothing else. A recorded stream error tells the two apart.
+    if (result.reason === 'ended') {
+        if (!diagnosis) {
+            console.warn(`[Player] Track ended before producing audio: ${track.title} (${track.url})`);
+            return;
+        }
+        if (source) {
+            recordPlaybackOutcome(queue.player.client, source, false, diagnosis.kind);
+        }
+        console.error(
+            `[Player] Stream for ${track.title} (${track.url}) ended without audio. ` +
+            `Cause [${diagnosis.kind}]: ${diagnosis.message}`,
+        );
+        await announce(queue, `❌ **${track.title}** se nepodařilo přehrát – ${diagnosis.userMessage}`);
+        return;
+    }
+
+    // Stalled.
+    if (source) {
+        recordPlaybackOutcome(queue.player.client, source, false, diagnosis?.kind);
+    }
 
     console.error(
         `[Player] No audio after ${CONFIRM_TIMEOUT_MS}ms for ${track.title} (${track.url}); ` +

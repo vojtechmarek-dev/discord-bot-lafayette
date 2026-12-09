@@ -1,9 +1,39 @@
-import type { BaseExtractor, ExtractorStreamable, Track } from 'discord-player';
+import { Readable } from 'node:stream';
+import type {
+    BaseExtractor,
+    ExtractorInfo,
+    ExtractorSearchContext,
+    ExtractorStreamable,
+    Track,
+} from 'discord-player';
 import { YoutubeSabrExtractor } from 'discord-player-googlevideo';
 import { buildBridgeQuery } from '../bridgeQuery';
+import { diagnoseStreamFailure, type StreamFailureKind } from '../streamDiagnostics';
+import { createSessionRenewer } from './sessionRenewal';
 
 /**
- * Teaches the YouTube extractor to act as a bridge target.
+ * Refusals a new session can plausibly cure. `not-found` is the video's problem
+ * and `network` is ours, so renewing for either would only add traffic.
+ */
+const RENEWABLE_FAILURES: ReadonlySet<StreamFailureKind> = new Set<StreamFailureKind>([
+    'forbidden',
+    'po-token',
+    'no-stream-url',
+    'no-ustreamer-config',
+    'unknown',
+]);
+
+/**
+ * The bot's YouTube extractor. Adds two things the upstream one lacks.
+ *
+ * **It renews its Innertube session** - see sessionRenewal.ts for why a session
+ * kept for the life of the process eventually gets every stream refused with
+ * 403. `super.activate()` is the only way to replace the parent's Innertube
+ * instance, which is a private field, and it is safe to call again: it swaps the
+ * instance in only after `Innertube.create()` resolves, so a failed renewal
+ * leaves the old session working.
+ *
+ * **It acts as a bridge target.**
  *
  * A Spotify track has no stream of its own, so `SpotifyExtractor.stream()`
  * calls `context.requestBridge(track, this)`, which walks the extractors by
@@ -24,6 +54,57 @@ import { buildBridgeQuery } from '../bridgeQuery';
  * Track, which is what building a decent search query requires.
  */
 export class BridgingYoutubeSabrExtractor extends YoutubeSabrExtractor {
+    readonly #session = createSessionRenewer({ renew: () => this.#renewSession() });
+
+    async #renewSession(): Promise<void> {
+        await super.activate();
+    }
+
+    async activate(): Promise<void> {
+        await super.activate();
+        this.#session.markRenewed();
+    }
+
+    async deactivate(): Promise<void> {
+        this.#session.stop();
+        await super.deactivate();
+    }
+
+    async handle(query: string, context: ExtractorSearchContext): Promise<ExtractorInfo> {
+        await this.#session.ensureFresh();
+        return super.handle(query, context);
+    }
+
+    async stream(track: Track): Promise<ExtractorStreamable> {
+        await this.#session.ensureFresh();
+        const streamable = await super.stream(track);
+        this.#renewOnRefusal(track, streamable);
+        return streamable;
+    }
+
+    /**
+     * Renews as soon as YouTube refuses a stream, rather than whenever the
+     * session next ages out: a retired player fails every track until it is
+     * replaced. 'close' follows the extractor recording the error, because it
+     * stashes `streamError` before ending the stream.
+     *
+     * Needs discord-player-googlevideo 0.2.8 or later. Before that a segment 403
+     * reached the extractor as a stream 'error' event, which ended the stream
+     * without recording anything - so no YouTube failure was ever diagnosed,
+     * including every one on 2026-12-08.
+     */
+    #renewOnRefusal(track: Track, streamable: ExtractorStreamable): void {
+        if (!(streamable instanceof Readable)) {
+            return;
+        }
+        streamable.once('close', () => {
+            const diagnosis = diagnoseStreamFailure(track.metadata);
+            if (diagnosis && RENEWABLE_FAILURES.has(diagnosis.kind)) {
+                this.#session.invalidate(`YouTube refused ${track.url}: ${diagnosis.kind}`);
+            }
+        });
+    }
+
     async bridge(track: Track, _sourceExtractor: BaseExtractor | null): Promise<ExtractorStreamable | null> {
         const query = buildBridgeQuery(track.title, track.author);
         if (!query) {
