@@ -97,6 +97,15 @@ would not hit (and vice versa). If the YouTube leg turns permanently red on
 GitHub-hosted runners, move the `smoke-canary` job to a self-hosted runner on the
 same network as the bot so the check reflects production egress.
 
+## Known limitation: a fresh process every run
+
+The canary starts a new process each time, so it cannot see failures that only
+develop in a long-running one. The 2026-12-08 YouTube outage was one: production
+held a YouTube player from its start-up day until YouTube retired it, while every
+canary run fetched the current player and passed. A green canary says nothing
+about a bot that has been up for weeks. The production probe (see "Source Health"
+in the README) covers that case.
+
 ## Future Hardening (next step)
 
 - Add secondary source test to cover non-YouTube transport path.

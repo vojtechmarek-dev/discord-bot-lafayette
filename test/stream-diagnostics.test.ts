@@ -18,6 +18,7 @@ test("diagnoseStreamFailure classifies the messages the extractor actually throw
 		["Streaming URL not available", "no-stream-url"],
 		["Streaming configuration not available", "no-ustreamer-config"],
 		["Failed to generate PO token", "po-token"],
+		["Stream protection attestation rejected after 5 attempts", "po-token"],
 		["Request failed with status code 403", "forbidden"],
 		["403 Forbidden", "forbidden"],
 		["Video returned 404", "not-found"],

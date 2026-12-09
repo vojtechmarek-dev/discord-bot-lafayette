@@ -107,3 +107,17 @@ test("the YouTube extractor defines its own bridge()", () => {
 
 	assert.ok(ownMethods.includes("bridge"), "BridgingYoutubeSabrExtractor must override bridge()");
 });
+
+/**
+ * Upstream builds one Innertube session per process and keeps it, and with it
+ * a YouTube player that YouTube eventually stops accepting - every stream then
+ * fails with 403. The renewal hangs off these overrides, so dropping any of
+ * them in a refactor brings that outage back with no other test going red.
+ */
+test("the YouTube extractor renews its session around search and stream", () => {
+	const ownMethods = Object.getOwnPropertyNames(BridgingYoutubeSabrExtractor.prototype);
+
+	for (const method of ["activate", "deactivate", "handle", "stream"]) {
+		assert.ok(ownMethods.includes(method), `BridgingYoutubeSabrExtractor must override ${method}()`);
+	}
+});

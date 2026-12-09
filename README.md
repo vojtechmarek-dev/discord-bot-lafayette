@@ -229,8 +229,9 @@ Two parts:
    no noise. This reproduces the real failure mode: the SABR extractor returns a
    stream before fetching any segment, so a 403 or a refused PO token shows up
    as a stream that ends with zero bytes.
-2. **Real playback outcomes.** Every confirmed or stalled track updates the same
-   state, so a user hitting a broken source is itself a signal between probes.
+2. **Real playback outcomes.** Every confirmed, stalled or refused track updates
+   the same state, so a user hitting a broken source is itself a signal between
+   probes.
 
 A source is marked degraded after three consecutive failures - one dead video or
 a typo is not an outage - and only **state changes** are reported, never
@@ -239,6 +240,18 @@ messages; without it they are logged only.
 
 Livestreams are skipped when probing: they have no finite body to sample, so
 SabrStream stalls and aborts, which would look like a permanent outage.
+
+### YouTube session renewal
+
+The YouTube extractor renews its Innertube session when the session is an hour
+old, and straight after YouTube refuses a stream. It used to build one session
+per process and keep it, together with the YouTube player script that every
+streaming URL is deciphered with. Once YouTube retired that player, every stream
+failed with a segment `403` after about a minute of retries, until the bot was
+restarted. A restart always "fixed" it, so the outage kept coming back. See
+`src/utils/helpers/extractors/sessionRenewal.ts`.
+
+Renewals are logged as `[YouTube] Session renewed ...`.
 ## Background Jobs
 
 - Card deck cleanup runs on bot ready and then every 6 hours by default.
