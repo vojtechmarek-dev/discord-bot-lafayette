@@ -8,7 +8,9 @@
     "before 6am on monday"
   ],
   "rangeStrategy": "replace",
-  "dependencyDashboard": true,
+  "dependencyDashboard": {
+    "enabled": true
+  },
   "prConcurrentLimit": 10,
   "packageRules": [
     {
