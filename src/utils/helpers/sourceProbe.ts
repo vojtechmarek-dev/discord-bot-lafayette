@@ -1,5 +1,5 @@
 import { Readable } from 'node:stream';
-import { QueryType, type Player, type Track } from 'discord-player';
+import { createFFmpegStream, QueryType, type Player, type Track } from 'discord-player';
 import { routeQuery, type SearchableSource } from './queryRouter';
 import { diagnoseStreamFailure, type StreamDiagnosis } from './streamDiagnostics';
 
@@ -151,7 +151,12 @@ export async function probeSource(
         }
 
         const streamable = await track.extractor?.stream(track);
-        const stream = toReadable(streamable);
+        // A URL (SoundCloud returns its HLS playlist) is decoded by FFmpeg as in
+        // playback: sampling the URL's body would count playlist text as audio.
+        // seek: 0 as playback passes it; left out, FFmpeg gets `-ss undefined`.
+        const stream = typeof streamable === 'string'
+            ? createFFmpegStream(streamable, { seek: 0 })
+            : toReadable(streamable);
         if (!stream) {
             return fail('Extractor did not return a readable stream.', track);
         }

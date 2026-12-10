@@ -1,6 +1,8 @@
+import type { Track } from 'discord-player';
 import { SoundcloudExtractor } from 'discord-player-soundcloud';
 import { SpotifyExtractor } from 'discord-player-spotify';
 import { urlSource } from '../queryRouter';
+import { resolveStreamUrl } from './soundcloudStream';
 
 /**
  * SoundCloud and Spotify both ship a greedy `validate()`:
@@ -28,6 +30,17 @@ export class UrlOnlySoundcloudExtractor extends SoundcloudExtractor {
             return false;
         }
         return super.validate(query);
+    }
+
+    /**
+     * Returns the stream URL for discord-player's FFmpeg instead of letting the
+     * parent download the whole track first: see soundcloudStream.ts. The
+     * parent types stream() as Promise<Readable>, but BaseExtractor and
+     * discord-player accept a URL string too, hence the directive.
+     */
+    // @ts-expect-error -- the parent's return type is narrower than BaseExtractor's.
+    async stream(track: Track): Promise<string> {
+        return resolveStreamUrl(this.internal, track.url);
     }
 }
 

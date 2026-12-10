@@ -121,3 +121,14 @@ test("the YouTube extractor renews its session around search and stream", () => 
 		assert.ok(ownMethods.includes(method), `BridgingYoutubeSabrExtractor must override ${method}()`);
 	}
 });
+
+/**
+ * SoundCloud serves HLS only, and the parent's stream() then downloads the
+ * whole track with a blocking spawnSync before playing a note. See
+ * soundcloudStream.ts.
+ */
+test("the SoundCloud extractor streams by URL instead of the parent's download", () => {
+	const ownMethods = Object.getOwnPropertyNames(UrlOnlySoundcloudExtractor.prototype);
+
+	assert.ok(ownMethods.includes("stream"), "UrlOnlySoundcloudExtractor must override stream()");
+});
