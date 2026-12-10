@@ -22,8 +22,8 @@ const client = new Client({
 let player: Player | null = null;
 
 // Log in to Discord with your client's token
-function clientLogin(client: ExtendedClient) {
-    client.login(config.DISCORD_TOKEN)
+function clientLogin(client: ExtendedClient, token: string) {
+    client.login(token)
         .then(() => {
             console.log('Login successful!');
         })
@@ -43,6 +43,10 @@ function clientLogin(client: ExtendedClient) {
 
 
 async function main() {    
+    // Read the token first: without it there is nothing to start, so fail
+    // before the database or the player open anything.
+    const token = config.DISCORD_TOKEN;
+
     // --- Open the database (migrates, and imports legacy JSON on first run) ---
     await initPersistence();
 
@@ -56,7 +60,7 @@ async function main() {
     // --- Register Events Manually ---
     registerEvents(client, player);
 
-    clientLogin(client);
+    clientLogin(client, token);
 }
 
 main().catch(error => {

@@ -69,6 +69,11 @@ Add these to repository settings:
 - `CANARY_YOUTUBE_QUERY`: optional override for the YouTube leg
 - `DP_FFMPEG_PATH`: optional, only if your environment requires custom ffmpeg path
 
+The canary logs in as its own bot and never reads the production `DISCORD_TOKEN`
+or `CLIENT_ID`. Keep those two out of this workflow: it runs Renovate's dependency
+updates, so anything in its environment can be read by code that has just been
+updated.
+
 ## First Run
 
 1. Add secrets listed above.
