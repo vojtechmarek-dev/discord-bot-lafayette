@@ -65,6 +65,13 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # The ffmpeg production runs: the Dockerfile installs the distribution's
+      # package and docker-compose points DP_FFMPEG_PATH at it. Without this the
+      # canary played through whichever binary discord-player found first on
+      # the runner, which production never uses.
+      - name: Install ffmpeg as the Dockerfile does
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       # The canary exits non-zero only when a REQUIRED leg fails. The YouTube
       # and bridge legs are informational: GitHub runners are datacenter IPs
       # and YouTube rates them harshly, so those go red for reasons unrelated
@@ -79,7 +86,7 @@ jobs:
           CANARY_SOUNDCLOUD_QUERY: ${{ secrets.CANARY_SOUNDCLOUD_QUERY }}
           CANARY_SPOTIFY_URL: ${{ secrets.CANARY_SPOTIFY_URL }}
           CANARY_YOUTUBE_QUERY: ${{ secrets.CANARY_YOUTUBE_QUERY }}
-          DP_FFMPEG_PATH: ${{ secrets.DP_FFMPEG_PATH }}
+          DP_FFMPEG_PATH: /usr/bin/ffmpeg
           SMOKE_REPORT_PATH: smoke-report.json
         run: npm run smoke:canary
 

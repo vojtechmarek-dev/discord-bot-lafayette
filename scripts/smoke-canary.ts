@@ -10,6 +10,7 @@ import { confirmPlaybackWith, trackProbe } from '../src/utils/helpers/playbackWa
 import { CONFIRM_TIMEOUT_MS, MIN_REAL_AUDIO_MS } from '../src/utils/helpers/playbackThresholds';
 import { routeQuery } from '../src/utils/helpers/queryRouter';
 import { diagnoseStreamFailure } from '../src/utils/helpers/streamDiagnostics';
+import { explainUrlStream } from './explainUrlStream';
 
 /**
  * Live voice/playback canary.
@@ -54,6 +55,8 @@ interface Leg {
     searchEngine?: (typeof QueryType)[keyof typeof QueryType];
     /** Extra assertion once real audio is confirmed. Returns a failure reason. */
     verify?: (track: Track) => string | null;
+    /** Says why no audio came, when the player cannot. Added to the failure detail. */
+    explain?: (track: Track) => Promise<string>;
 }
 
 interface LegResult {
@@ -143,6 +146,7 @@ const LEGS: Leg[] = [
         label: 'SoundCloud search',
         required: true,
         query: () => CANARY_SOUNDCLOUD_QUERY || 'scsearch:lofi hip hop',
+        explain: explainUrlStream,
     },
     {
         /**
@@ -243,6 +247,10 @@ async function runLeg(
         const diagnosis = diagnoseStreamFailure(track.metadata);
 
         if (!confirmation.confirmed) {
+            const explanation = leg.explain
+                ? await leg.explain(track).catch((error: unknown) =>
+                    `could not explain: ${error instanceof Error ? error.message : String(error)}`)
+                : null;
             return {
                 ...base,
                 streamTimeMs: confirmation.streamTimeMs,
@@ -250,7 +258,9 @@ async function runLeg(
                 detail:
                     `Only ${confirmation.streamTimeMs}ms of audio (need ${MIN_REAL_AUDIO_MS}ms), ` +
                     `reason=${confirmation.reason}` +
-                    (playbackError ? `, playerError=${(playbackError as Error).message}` : ''),
+                    (playbackError ? `, playerError=${(playbackError as Error).message}` : '') +
+                    ` [${track.title}]` +
+                    (explanation ? `; ${explanation}` : ''),
                 diagnosis: diagnosis ? `${diagnosis.kind}: ${diagnosis.message}` : undefined,
             };
         }

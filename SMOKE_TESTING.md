@@ -67,7 +67,10 @@ Add these to repository settings:
 - `CANARY_SOUNDCLOUD_QUERY`: optional override for the SoundCloud leg
 - `CANARY_SPOTIFY_URL`: optional override for the bridge leg
 - `CANARY_YOUTUBE_QUERY`: optional override for the YouTube leg
-- `DP_FFMPEG_PATH`: optional, only if your environment requires custom ffmpeg path
+
+`DP_FFMPEG_PATH` is no longer a secret: the workflow installs the distribution's
+ffmpeg and points it at `/usr/bin/ffmpeg`, as the Dockerfile and docker-compose
+do, so the canary plays through the binary production runs.
 
 The canary logs in as its own bot and never reads the production `DISCORD_TOKEN`
 or `CLIENT_ID`. Keep those two out of this workflow: it runs Renovate's dependency
@@ -93,6 +96,10 @@ updated.
 - Aborted/cancelled runs do not post failure messages to `CANARY_TEXT_CHANNEL_ID`.
 - Every run uploads `smoke-report.json` as an artifact: per-leg status, decoded
   audio in ms, which extractor bridged, and any stream diagnosis.
+- SoundCloud streams from a URL that FFmpeg reads itself, and discord-player runs
+  FFmpeg with `-loglevel 0`, so a failure there is silent. When that leg gets no
+  audio, the canary has the same FFmpeg read the URL again at error level and
+  adds what it said (an HTTP status, a DNS error) to the leg's detail.
 
 ## Known limitation: runner egress IP
 
